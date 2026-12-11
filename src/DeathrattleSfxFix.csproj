@@ -4,8 +4,10 @@
     <AssemblyName>DeathrattleSfxFix</AssemblyName>
     <RootNamespace>DeathrattleSfxFix</RootNamespace>
     <LangVersion>latest</LangVersion>
-    <OutputPath>dist\</OutputPath>
+    <OutputPath>..\DeathrattleSfxFix\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <DebugType>none</DebugType>
     <ValheimManagedDir Condition="'$(ValheimManagedDir)' == ''">D:\SteamLibrary\steamapps\common\Valheim\valheim_Data\Managed</ValheimManagedDir>
     <BepInExCoreDir Condition="'$(BepInExCoreDir)' == ''">$(AppData)\Thunderstore Mod Manager\DataFolder\Valheim\profiles\Default\BepInEx\core</BepInExCoreDir>
   </PropertyGroup>
