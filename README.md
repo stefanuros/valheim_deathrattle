@@ -1,6 +1,10 @@
-# Valheim Deathrattle Volume Patch
+# Valheim Deathrattle Patch
 
-A companion BepInEx Harmony patch for the Valheim mod [Deathrattle](https://thunderstore.io/c/valheim/p/Onslaught/Deathrattle/) (`com.server.deathrattle`) that routes Deathrattle's audio output through Valheim's Effects mixer group so its volume is controlled by the in-game **Effects** volume slider.
+A companion BepInEx Harmony patch for the Valheim mod [Deathrattle](https://thunderstore.io/c/valheim/p/Onslaught/Deathrattle/) (`com.server.deathrattle`) that:
+1. Routes Deathrattle's audio output through Valheim's Effects mixer group so its volume is controlled by the in-game **Effects** volume slider.
+2. Disables Deathrattle's 3D death visuals (lightning bolt, ground arcs, point light, scorch/crack decals, and particles).
+3. Suppresses Deathrattle's center-screen death message when other players die, while keeping it on the dying player's own screen.
+4. Replaces Deathrattle's built-in sounds (the Wilhelm scream and `teleport.wav` layer) with `src/death_bell.wav` (embedded directly inside the DLL) so only the death bell plays.
 
 ## Files
 
@@ -13,13 +17,19 @@ valheim_deathrattle/
 └── src/                        # Source & build files
     ├── DeathrattleSfxFix.cs
     ├── DeathrattleSfxFix.csproj
-    └── build.ps1
+    ├── build.ps1
+    └── death_bell.wav
 ```
 
-- `DeathrattleSfxFix/DeathrattleSfxFix.dll` — Compiled companion plugin DLL (`com.stefanuros.deathrattle.sfxfix`).
-- `src/DeathrattleSfxFix.cs` — BepInEx plugin that patches `Deathrattle.DeathrattlePlugin.Source` and `Play` to assign `AudioMan.instance.m_guiMixer` (falling back to `SFX` on `m_masterMixer`), both of which track Valheim's Effects slider.
+- `DeathrattleSfxFix/DeathrattleSfxFix.dll` — Compiled companion plugin DLL (`com.stefanuros.deathrattle.sfxfix`), with `death_bell.wav` embedded.
+- `src/DeathrattleSfxFix.cs` — BepInEx plugin that patches:
+  - `Deathrattle.DeathrattlePlugin.Source` and `Play` to assign `AudioMan.instance.m_guiMixer` (falling back to `SFX` on `m_masterMixer`), both of which track Valheim's Effects slider.
+  - `Deathrattle.DeathrattlePlugin.BeamRoutine` to skip spawning all 3D death visuals.
+  - `Deathrattle.Game_Start_Patch.RPC_PlayerDied` and `Deathrattle.DeathrattlePlugin.ShowMessage` to skip showing the center-screen death message for other players' deaths while preserving it for the local dying player.
+  - `Deathrattle.DeathrattlePlugin._clip` and `_layerClip` to play only the embedded `death_bell.wav` (replacing the Wilhelm scream and disabling `teleport.wav`).
 - `src/DeathrattleSfxFix.csproj` — Optional `netstandard2.0` project file for building with the .NET SDK.
 - `src/build.ps1` — PowerShell build script using Windows' built-in `csc.exe` (no .NET SDK required) to compile `DeathrattleSfxFix/DeathrattleSfxFix.dll`.
+- `src/death_bell.wav` — 16-bit PCM WAV embedded into the DLL to replace Deathrattle's built-in audio.
 
 ## Rebuilding
 
@@ -68,7 +78,8 @@ Copy the entire `DeathrattleSfxFix/` folder into `<Valheim directory>/BepInEx/pl
 ## Verifying It Works
 
 1. After launching modded Valheim, check `BepInEx/LogOutput.log` (in your profile folder or Valheim folder) for:
-   - `Patched Deathrattle audio routing (2 hook(s) installed).`
+   - `Replaced Deathrattle sounds with embedded death_bell.wav (disabled Wilhelm scream and teleport layer).`
+   - `Patched Deathrattle (5 hook(s) installed).`
    - Once a death sound triggers: `Routed Deathrattle AudioSource to mixer group '...'`
 2. Adjust **Settings → Audio → Effects** in-game to verify Deathrattle's volume scales with the slider.
 

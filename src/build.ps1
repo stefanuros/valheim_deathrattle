@@ -16,6 +16,11 @@ if (-not (Test-Path -LiteralPath $sourceFile)) {
     throw "Source file not found at '$sourceFile'."
 }
 
+$deathBellWav = Join-Path $PSScriptRoot "death_bell.wav"
+if (-not (Test-Path -LiteralPath $deathBellWav)) {
+    throw "Sound file not found at '$deathBellWav'."
+}
+
 $managedRefs = @(
     "mscorlib.dll",
     "netstandard.dll",
@@ -61,7 +66,8 @@ $cscArgs = @(
     "/nostdlib+",
     "/target:library",
     "/optimize+",
-    "/out:$OutFile"
+    "/out:$OutFile",
+    "/resource:$deathBellWav,DeathrattleSfxFix.death_bell.wav"
 ) + $refArgs.ToArray() + @($sourceFile)
 
 & $cscPath @cscArgs
