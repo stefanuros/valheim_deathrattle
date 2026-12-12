@@ -21,7 +21,7 @@ namespace DeathrattleSfxFix
     {
         public const string PluginGuid = "com.stefanuros.deathrattle.sfxfix";
         public const string PluginName = "Deathrattle SFX Fix";
-        public const string PluginVersion = "1.5.0";
+        public const string PluginVersion = "1.5.1";
         private const string DeathBellResourceName = "DeathrattleSfxFix.death_bell.wav";
         private const string ChatColor = "#FF7B72";
 
@@ -44,6 +44,9 @@ namespace DeathrattleSfxFix
         private static TMP_Text _volumeValueText;
         private static bool _updatingVolumeSlider;
         private static bool _loggedSliderInjection;
+        private static FieldInfo _pluginInstanceField;
+        private static PropertyInfo _messagesEnabledProperty;
+        private static bool _loggedYouDiedSuppression;
         private Harmony _harmony;
 
         private void Awake()
@@ -55,7 +58,7 @@ namespace DeathrattleSfxFix
                 "Notifications",
                 "Chat",
                 true,
-                "Show other players' death messages in the chat window.");
+                "Show death messages, including your own, in the chat window.");
             _gameNotificationsEnabled = Config.Bind(
                 "Notifications",
                 "GameNotification",
@@ -88,6 +91,8 @@ namespace DeathrattleSfxFix
             MethodInfo beamRoutineMethod = AccessTools.Method(targetType, "BeamRoutine");
             MethodInfo showMessageMethod = AccessTools.Method(targetType, "ShowMessage");
             MethodInfo onPlayerDiedMethod = AccessTools.Method(targetType, "OnPlayerDied");
+            MethodInfo playerMessageMethod = AccessTools.Method(typeof(Player), "Message");
+            MethodInfo messageHudShowMessageMethod = AccessTools.Method(typeof(MessageHud), "ShowMessage");
 
             Type rpcPatchType = AccessTools.TypeByName("Deathrattle.Game_Start_Patch");
             MethodInfo rpcPlayerDiedMethod = rpcPatchType != null
@@ -133,6 +138,20 @@ namespace DeathrattleSfxFix
             {
                 MethodInfo onPlayerDiedPrefix = AccessTools.Method(typeof(DeathrattleSfxFixPlugin), "OnPlayerDiedPrefix");
                 _harmony.Patch(onPlayerDiedMethod, prefix: new HarmonyMethod(onPlayerDiedPrefix));
+                patchedCount++;
+            }
+
+            if (playerMessageMethod != null)
+            {
+                MethodInfo playerMessagePrefix = AccessTools.Method(typeof(DeathrattleSfxFixPlugin), "PlayerMessagePrefix");
+                _harmony.Patch(playerMessageMethod, prefix: new HarmonyMethod(playerMessagePrefix));
+                patchedCount++;
+            }
+
+            if (messageHudShowMessageMethod != null)
+            {
+                MethodInfo messageHudPrefix = AccessTools.Method(typeof(DeathrattleSfxFixPlugin), "MessageHudShowMessagePrefix");
+                _harmony.Patch(messageHudShowMessageMethod, prefix: new HarmonyMethod(messageHudPrefix));
                 patchedCount++;
             }
 
@@ -280,9 +299,95 @@ namespace DeathrattleSfxFix
             return !_inRemoteDeathRpc;
         }
 
+        // Valheim's own "YOU DIED!" center message is shown alongside Deathrattle's
+        // custom center message. Skip it while Deathrattle is showing its own.
+        // Both the direct Player.Message path and the RPC_Message path end up at
+        // MessageHud.ShowMessage, so guard earlier where possible and at the HUD too.
+        private static bool PlayerMessagePrefix(MessageHud.MessageType type, string msg)
+        {
+            return !ShouldSuppressYouDied(type, msg);
+        }
+
+        private static bool MessageHudShowMessagePrefix(MessageHud.MessageType type, string text)
+        {
+            return !ShouldSuppressYouDied(type, text);
+        }
+
+        private static bool ShouldSuppressYouDied(MessageHud.MessageType type, string text)
+        {
+            if (type != MessageHud.MessageType.Center || text != "$msg_youdied")
+            {
+                return false;
+            }
+
+            if (!DeathrattleMessageEnabled())
+            {
+                return false;
+            }
+
+            if (!_loggedYouDiedSuppression && _log != null)
+            {
+                _loggedYouDiedSuppression = true;
+                _log.LogInfo("Suppressed Valheim's built-in 'YOU DIED!' center message while Deathrattle shows its own.");
+            }
+
+            return true;
+        }
+
+        private static bool DeathrattleMessageEnabled()
+        {
+            try
+            {
+                Type targetType = AccessTools.TypeByName("Deathrattle.DeathrattlePlugin");
+                if (targetType == null)
+                {
+                    return false;
+                }
+
+                if (_pluginInstanceField == null)
+                {
+                    _pluginInstanceField = AccessTools.Field(targetType, "Instance");
+                }
+
+                object plugin = _pluginInstanceField != null ? _pluginInstanceField.GetValue(null) : null;
+                if (plugin == null)
+                {
+                    return false;
+                }
+
+                if (_messagesEnabledProperty == null)
+                {
+                    _messagesEnabledProperty = AccessTools.Property(targetType, "MessagesEnabled");
+                }
+
+                if (_messagesEnabledProperty != null)
+                {
+                    object enabled = _messagesEnabledProperty.GetValue(plugin, null);
+                    return enabled is bool && (bool)enabled;
+                }
+
+                // Fallback for a renamed property: read the ShowMessage config entry
+                // directly (ConfigEntry<bool>._showMessage).
+                FieldInfo showMessageField = AccessTools.Field(targetType, "_showMessage");
+                object entry = showMessageField != null ? showMessageField.GetValue(plugin) : null;
+                if (entry == null)
+                {
+                    return false;
+                }
+
+                PropertyInfo valueProperty = entry.GetType().GetProperty("Value");
+                object value = valueProperty != null ? valueProperty.GetValue(entry, null) : null;
+                return value is bool && (bool)value;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private static void OnPlayerDiedPrefix(string message)
         {
-            if (!_inRemoteDeathRpc || string.IsNullOrEmpty(message))
+            if (string.IsNullOrEmpty(message))
             {
                 return;
             }
@@ -296,7 +401,9 @@ namespace DeathrattleSfxFix
                     ShowInChat(safeMessage);
                 }
 
-                if (_gameNotificationsEnabled != null && _gameNotificationsEnabled.Value)
+                // Observers also get the top-left notification; the dying player already
+                // sees Deathrattle's center-screen message.
+                if (_inRemoteDeathRpc && _gameNotificationsEnabled != null && _gameNotificationsEnabled.Value)
                 {
                     ShowInNotification(safeMessage);
                 }
@@ -305,7 +412,7 @@ namespace DeathrattleSfxFix
             {
                 if (_log != null)
                 {
-                    _log.LogError("Failed to show remote death message: " + ex);
+                    _log.LogError("Failed to show death message: " + ex);
                 }
             }
         }
