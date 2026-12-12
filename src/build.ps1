@@ -29,6 +29,8 @@ $managedRefs = @(
     "UnityEngine.dll",
     "UnityEngine.CoreModule.dll",
     "UnityEngine.AudioModule.dll",
+    "UnityEngine.UI.dll",
+    "Unity.TextMeshPro.dll",
     "assembly_valheim.dll"
 )
 

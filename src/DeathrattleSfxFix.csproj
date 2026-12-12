@@ -1,15 +1,22 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>netstandard2.0</TargetFramework>
+    <TargetFramework>netstandard2.1</TargetFramework>
     <AssemblyName>DeathrattleSfxFix</AssemblyName>
     <RootNamespace>DeathrattleSfxFix</RootNamespace>
     <LangVersion>latest</LangVersion>
-    <OutputPath>..\DeathrattleSfxFix\</OutputPath>
+    <OutputPath>$(MSBuildThisFileDirectory)../DeathrattleSfxFix/</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateDependencyFile>false</GenerateDependencyFile>
     <DebugType>none</DebugType>
-    <ValheimManagedDir Condition="'$(ValheimManagedDir)' == ''">D:\SteamLibrary\steamapps\common\Valheim\valheim_Data\Managed</ValheimManagedDir>
-    <BepInExCoreDir Condition="'$(BepInExCoreDir)' == ''">$(AppData)\Thunderstore Mod Manager\DataFolder\Valheim\profiles\Default\BepInEx\core</BepInExCoreDir>
+
+    <!-- Windows defaults -->
+    <ValheimManagedDir Condition="'$(ValheimManagedDir)' == '' and '$(OS)' == 'Windows_NT'">D:\SteamLibrary\steamapps\common\Valheim\valheim_Data\Managed</ValheimManagedDir>
+    <BepInExCoreDir Condition="'$(BepInExCoreDir)' == '' and '$(OS)' == 'Windows_NT'">$(AppData)\Thunderstore Mod Manager\DataFolder\Valheim\profiles\Default\BepInEx\core</BepInExCoreDir>
+
+    <!-- Linux defaults (Steam install plus r2modman, Flatpak or native) -->
+    <ValheimManagedDir Condition="'$(ValheimManagedDir)' == '' and Exists('$(HOME)/.local/share/Steam/steamapps/common/Valheim/valheim_Data/Managed')">$(HOME)/.local/share/Steam/steamapps/common/Valheim/valheim_Data/Managed</ValheimManagedDir>
+    <BepInExCoreDir Condition="'$(BepInExCoreDir)' == '' and Exists('$(HOME)/.var/app/io.github.ebkr.r2modman/config/r2modmanPlus-local/Valheim/profiles/Default/BepInEx/core')">$(HOME)/.var/app/io.github.ebkr.r2modman/config/r2modmanPlus-local/Valheim/profiles/Default/BepInEx/core</BepInExCoreDir>
+    <BepInExCoreDir Condition="'$(BepInExCoreDir)' == '' and Exists('$(HOME)/.config/r2modmanPlus-local/Valheim/profiles/Default/BepInEx/core')">$(HOME)/.config/r2modmanPlus-local/Valheim/profiles/Default/BepInEx/core</BepInExCoreDir>
   </PropertyGroup>
 
   <ItemGroup>
@@ -39,6 +46,14 @@
     </Reference>
     <Reference Include="UnityEngine.AudioModule">
       <HintPath>$(ValheimManagedDir)\UnityEngine.AudioModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UI">
+      <HintPath>$(ValheimManagedDir)\UnityEngine.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.TextMeshPro">
+      <HintPath>$(ValheimManagedDir)\Unity.TextMeshPro.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>

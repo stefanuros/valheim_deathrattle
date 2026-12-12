@@ -1,13 +1,17 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Text;
 using BepInEx;
+using BepInEx.Configuration;
 using BepInEx.Logging;
 using HarmonyLib;
+using TMPro;
 using UnityEngine;
 using UnityEngine.Audio;
+using UnityEngine.UI;
 
 namespace DeathrattleSfxFix
 {
@@ -17,23 +21,56 @@ namespace DeathrattleSfxFix
     {
         public const string PluginGuid = "com.stefanuros.deathrattle.sfxfix";
         public const string PluginName = "Deathrattle SFX Fix";
-        public const string PluginVersion = "1.3.0";
+        public const string PluginVersion = "1.5.0";
         private const string DeathBellResourceName = "DeathrattleSfxFix.death_bell.wav";
+        private const string ChatColor = "#FF7B72";
 
         private static ManualLogSource _log;
         private static MethodInfo _sourceMethod;
         private static FieldInfo _clipField;
         private static FieldInfo _layerClipField;
+        private static FieldInfo _chatHideTimerField;
         private static AudioClip _deathBellClip;
         private static bool _loggedRouting;
         private static bool _loggedAudioReplacement;
         private static bool _inRemoteDeathRpc;
+        private static ConfigEntry<bool> _chatNotificationsEnabled;
+        private static ConfigEntry<bool> _gameNotificationsEnabled;
+        private static ConfigEntry<float> _volumeSetting;
+        private static float _volume = 1f;
+        private static AudioSource _liveSource;
+        private static UnityEngine.Object _injectedAudioTab;
+        private static Slider _volumeSlider;
+        private static TMP_Text _volumeValueText;
+        private static bool _updatingVolumeSlider;
+        private static bool _loggedSliderInjection;
         private Harmony _harmony;
 
         private void Awake()
         {
             _log = Logger;
             _harmony = new Harmony(PluginGuid);
+
+            _chatNotificationsEnabled = Config.Bind(
+                "Notifications",
+                "Chat",
+                true,
+                "Show other players' death messages in the chat window.");
+            _gameNotificationsEnabled = Config.Bind(
+                "Notifications",
+                "GameNotification",
+                true,
+                "Show other players' death messages in the in-game notification area.");
+
+            _volumeSetting = Config.Bind(
+                "Audio",
+                "Volume",
+                1f,
+                new ConfigDescription(
+                    "Volume of the Deathrattle death bell, from 0 (silent) to 1 (full). Also available as a slider in the in-game Audio settings.",
+                    new AcceptableValueRange<float>(0f, 1f)));
+            _volume = Mathf.Clamp01(_volumeSetting.Value);
+            _volumeSetting.SettingChanged += OnVolumeSettingChanged;
 
             Type targetType = AccessTools.TypeByName("Deathrattle.DeathrattlePlugin");
             if (targetType == null)
@@ -50,10 +87,16 @@ namespace DeathrattleSfxFix
             MethodInfo playMethod = AccessTools.Method(targetType, "Play");
             MethodInfo beamRoutineMethod = AccessTools.Method(targetType, "BeamRoutine");
             MethodInfo showMessageMethod = AccessTools.Method(targetType, "ShowMessage");
+            MethodInfo onPlayerDiedMethod = AccessTools.Method(targetType, "OnPlayerDied");
 
             Type rpcPatchType = AccessTools.TypeByName("Deathrattle.Game_Start_Patch");
             MethodInfo rpcPlayerDiedMethod = rpcPatchType != null
                 ? AccessTools.Method(rpcPatchType, "RPC_PlayerDied")
+                : null;
+
+            Type audioSettingsType = AccessTools.TypeByName("Valheim.SettingsGui.AudioSettings");
+            MethodInfo audioSettingsInitializeMethod = audioSettingsType != null
+                ? AccessTools.Method(audioSettingsType, "Initialize")
                 : null;
 
             int patchedCount = 0;
@@ -86,6 +129,13 @@ namespace DeathrattleSfxFix
                 patchedCount++;
             }
 
+            if (onPlayerDiedMethod != null)
+            {
+                MethodInfo onPlayerDiedPrefix = AccessTools.Method(typeof(DeathrattleSfxFixPlugin), "OnPlayerDiedPrefix");
+                _harmony.Patch(onPlayerDiedMethod, prefix: new HarmonyMethod(onPlayerDiedPrefix));
+                patchedCount++;
+            }
+
             if (rpcPlayerDiedMethod != null)
             {
                 MethodInfo rpcPrefix = AccessTools.Method(typeof(DeathrattleSfxFixPlugin), "RpcPlayerDiedPrefix");
@@ -95,6 +145,17 @@ namespace DeathrattleSfxFix
                     prefix: new HarmonyMethod(rpcPrefix),
                     finalizer: new HarmonyMethod(rpcFinalizer));
                 patchedCount++;
+            }
+
+            if (audioSettingsInitializeMethod != null)
+            {
+                MethodInfo audioSettingsPostfix = AccessTools.Method(typeof(DeathrattleSfxFixPlugin), "AudioSettingsInitializePostfix");
+                _harmony.Patch(audioSettingsInitializeMethod, postfix: new HarmonyMethod(audioSettingsPostfix));
+                patchedCount++;
+            }
+            else if (_log != null)
+            {
+                _log.LogWarning("Valheim.SettingsGui.AudioSettings was not found; the Death Bell volume slider will not be added.");
             }
 
             if (patchedCount > 0)
@@ -113,6 +174,16 @@ namespace DeathrattleSfxFix
             {
                 _harmony.UnpatchSelf();
             }
+
+            if (_volumeSetting != null)
+            {
+                _volumeSetting.SettingChanged -= OnVolumeSettingChanged;
+            }
+
+            _injectedAudioTab = null;
+            _volumeSlider = null;
+            _volumeValueText = null;
+            _liveSource = null;
 
             if (_deathBellClip != null)
             {
@@ -152,6 +223,12 @@ namespace DeathrattleSfxFix
 
                 AudioSource source = _sourceMethod.Invoke(__instance, null) as AudioSource;
                 ApplySfxMixer(source);
+
+                if (source != null)
+                {
+                    source.volume = _volume;
+                    _liveSource = source;
+                }
             }
             catch (Exception ex)
             {
@@ -201,6 +278,353 @@ namespace DeathrattleSfxFix
         private static bool ShowMessagePrefix()
         {
             return !_inRemoteDeathRpc;
+        }
+
+        private static void OnPlayerDiedPrefix(string message)
+        {
+            if (!_inRemoteDeathRpc || string.IsNullOrEmpty(message))
+            {
+                return;
+            }
+
+            try
+            {
+                string safeMessage = SanitizeMessage(message);
+
+                if (_chatNotificationsEnabled != null && _chatNotificationsEnabled.Value)
+                {
+                    ShowInChat(safeMessage);
+                }
+
+                if (_gameNotificationsEnabled != null && _gameNotificationsEnabled.Value)
+                {
+                    ShowInNotification(safeMessage);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (_log != null)
+                {
+                    _log.LogError("Failed to show remote death message: " + ex);
+                }
+            }
+        }
+
+        private static string SanitizeMessage(string message)
+        {
+            return message.Replace('<', ' ').Replace('>', ' ');
+        }
+
+        private static void ShowInChat(string message)
+        {
+            Chat chat = Chat.instance;
+            if (chat == null)
+            {
+                return;
+            }
+
+            chat.AddString("<color=" + ChatColor + ">" + message + "</color>");
+
+            // Match the game's own chat behaviour so the window pops open for the message.
+            if (_chatHideTimerField == null)
+            {
+                _chatHideTimerField = AccessTools.Field(typeof(Chat), "m_hideTimer");
+            }
+
+            if (_chatHideTimerField != null)
+            {
+                _chatHideTimerField.SetValue(chat, 0f);
+            }
+        }
+
+        private static void ShowInNotification(string message)
+        {
+            MessageHud hud = MessageHud.instance;
+            if (hud == null)
+            {
+                return;
+            }
+
+            hud.ShowMessage(MessageHud.MessageType.TopLeft, message, 0, null, false, true);
+        }
+
+        private static void OnVolumeSettingChanged(object sender, EventArgs e)
+        {
+            _volume = Mathf.Clamp01(_volumeSetting != null ? _volumeSetting.Value : 1f);
+
+            if (_volumeSlider != null)
+            {
+                _updatingVolumeSlider = true;
+                _volumeSlider.value = _volume;
+                _updatingVolumeSlider = false;
+            }
+
+            UpdateVolumeText();
+            ApplyVolume();
+        }
+
+        private static void OnVolumeSliderChanged(float value)
+        {
+            if (_updatingVolumeSlider)
+            {
+                return;
+            }
+
+            _volume = Mathf.Clamp01(value);
+
+            if (_volumeSetting != null && Mathf.Abs(_volumeSetting.Value - _volume) > 0.0001f)
+            {
+                _volumeSetting.Value = _volume;
+            }
+
+            UpdateVolumeText();
+            ApplyVolume();
+        }
+
+        private static void UpdateVolumeText()
+        {
+            if (_volumeValueText != null)
+            {
+                _volumeValueText.text = Mathf.RoundToInt(_volume * 100f) + "%";
+            }
+        }
+
+        private static void ApplyVolume()
+        {
+            if (_liveSource != null)
+            {
+                _liveSource.volume = _volume;
+            }
+        }
+
+        private static void AudioSettingsInitializePostfix(object __instance)
+        {
+            try
+            {
+                UnityEngine.Object instanceObject = __instance as UnityEngine.Object;
+                if (instanceObject == null)
+                {
+                    return;
+                }
+
+                if (_injectedAudioTab == instanceObject && _volumeSlider != null)
+                {
+                    return;
+                }
+
+                Type type = __instance.GetType();
+                Slider sfxSlider = AccessTools.Field(type, "m_sfxVolumeSlider")?.GetValue(__instance) as Slider;
+                if (sfxSlider == null)
+                {
+                    LogSliderWarning("Could not find the Effects volume slider; Death Bell slider was not added.");
+                    return;
+                }
+
+                Slider musicSlider = AccessTools.Field(type, "m_musicVolumeSlider")?.GetValue(__instance) as Slider;
+                Slider masterSlider = AccessTools.Field(type, "m_volumeSlider")?.GetValue(__instance) as Slider;
+                Transform otherSlider = musicSlider != null
+                    ? musicSlider.transform
+                    : (masterSlider != null ? masterSlider.transform : null);
+
+                Transform content = FindCommonAncestor(sfxSlider.transform, otherSlider);
+                if (content == null)
+                {
+                    Transform current = sfxSlider.transform;
+                    while (current.parent != null && current.parent.GetComponent<LayoutGroup>() == null)
+                    {
+                        current = current.parent;
+                    }
+
+                    content = current.parent;
+                }
+
+                if (content == null)
+                {
+                    LogSliderWarning("Could not find the Audio settings row container; Death Bell slider was not added.");
+                    return;
+                }
+
+                Transform row = FindSliderRow(content, sfxSlider);
+                GameObject rowClone = UnityEngine.Object.Instantiate(row.gameObject, content, false);
+                rowClone.name = "DeathBellVolumeRow";
+                rowClone.transform.SetSiblingIndex(row.GetSiblingIndex() + 1);
+                rowClone.SetActive(true);
+
+                Slider cloneSlider = rowClone.GetComponentInChildren<Slider>(true);
+                if (cloneSlider == null)
+                {
+                    UnityEngine.Object.Destroy(rowClone);
+                    LogSliderWarning("Cloned Audio settings row had no Slider; Death Bell slider was not added.");
+                    return;
+                }
+
+                TMP_Text sfxValueText = AccessTools.Field(type, "m_sfxVolumeText")?.GetValue(__instance) as TMP_Text;
+                TMP_Text[] texts = rowClone.GetComponentsInChildren<TMP_Text>(true);
+                TMP_Text valueText = FindCloneOf(row, rowClone, sfxValueText);
+                TMP_Text labelText = null;
+
+                if (texts.Length > 0)
+                {
+                    Array.Sort(texts, CompareTextsByPosition);
+                    if (valueText == null)
+                    {
+                        valueText = texts.Length > 1 ? texts[texts.Length - 1] : null;
+                    }
+
+                    for (int i = 0; i < texts.Length; i++)
+                    {
+                        if (texts[i] != valueText)
+                        {
+                            labelText = texts[i];
+                            break;
+                        }
+                    }
+                }
+
+                if (labelText != null)
+                {
+                    labelText.text = "Death Bell";
+                }
+
+                // Drop the Effects slider's serialized callback and tooltip from the clone.
+                cloneSlider.onValueChanged = new Slider.SliderEvent();
+                RemoveSettingsTooltips(rowClone);
+
+                cloneSlider.minValue = 0f;
+                cloneSlider.maxValue = 1f;
+                cloneSlider.wholeNumbers = false;
+                _updatingVolumeSlider = true;
+                cloneSlider.value = _volume;
+                _updatingVolumeSlider = false;
+                cloneSlider.onValueChanged.AddListener(OnVolumeSliderChanged);
+
+                _injectedAudioTab = instanceObject;
+                _volumeSlider = cloneSlider;
+                _volumeValueText = valueText;
+                UpdateVolumeText();
+
+                if (!_loggedSliderInjection && _log != null)
+                {
+                    _loggedSliderInjection = true;
+                    _log.LogInfo("Added the Death Bell volume slider to Valheim's Audio settings.");
+                }
+            }
+            catch (Exception ex)
+            {
+                if (_log != null)
+                {
+                    _log.LogError("Failed to add the Death Bell volume slider: " + ex);
+                }
+            }
+        }
+
+        private static Transform FindCommonAncestor(Transform a, Transform b)
+        {
+            if (a == null || b == null)
+            {
+                return null;
+            }
+
+            HashSet<Transform> ancestors = new HashSet<Transform>();
+            for (Transform current = a; current != null; current = current.parent)
+            {
+                ancestors.Add(current);
+            }
+
+            for (Transform current = b; current != null; current = current.parent)
+            {
+                if (ancestors.Contains(current))
+                {
+                    return current;
+                }
+            }
+
+            return null;
+        }
+
+        private static Transform FindSliderRow(Transform content, Slider slider)
+        {
+            Transform best = slider.transform;
+            Transform current = slider.transform;
+
+            while (current.parent != null && current.parent != content)
+            {
+                current = current.parent;
+                if (current.GetComponentsInChildren<Slider>(true).Length != 1)
+                {
+                    break;
+                }
+
+                best = current;
+            }
+
+            return best;
+        }
+
+        private static TMP_Text FindCloneOf(Transform sourceRow, GameObject rowClone, Component sourceComponent)
+        {
+            if (sourceComponent == null || sourceRow == null || rowClone == null)
+            {
+                return null;
+            }
+
+            List<int> path = new List<int>();
+            Transform current = sourceComponent.transform;
+            while (current != null && current != sourceRow)
+            {
+                path.Add(current.GetSiblingIndex());
+                current = current.parent;
+            }
+
+            if (current != sourceRow)
+            {
+                return null;
+            }
+
+            Transform cloneTransform = rowClone.transform;
+            for (int i = path.Count - 1; i >= 0; i--)
+            {
+                int index = path[i];
+                if (index < 0 || index >= cloneTransform.childCount)
+                {
+                    return null;
+                }
+
+                cloneTransform = cloneTransform.GetChild(index);
+            }
+
+            return cloneTransform.GetComponent<TMP_Text>();
+        }
+
+        private static int CompareTextsByPosition(TMP_Text a, TMP_Text b)
+        {
+            int result = a.transform.position.x.CompareTo(b.transform.position.x);
+            if (result != 0)
+            {
+                return result;
+            }
+
+            return a.transform.GetSiblingIndex().CompareTo(b.transform.GetSiblingIndex());
+        }
+
+        private static void RemoveSettingsTooltips(GameObject root)
+        {
+            MonoBehaviour[] behaviours = root.GetComponentsInChildren<MonoBehaviour>(true);
+            for (int i = 0; i < behaviours.Length; i++)
+            {
+                if (behaviours[i] != null && behaviours[i].GetType().Name == "SettingsTooltip")
+                {
+                    UnityEngine.Object.Destroy(behaviours[i]);
+                }
+            }
+        }
+
+        private static void LogSliderWarning(string message)
+        {
+            if (_log != null)
+            {
+                _log.LogWarning(message);
+            }
         }
 
         private static void EnsureDeathBellAudio()
