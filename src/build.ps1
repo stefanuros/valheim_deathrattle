@@ -1,7 +1,7 @@
 param(
     [string]$ValheimManagedDir = "D:\SteamLibrary\steamapps\common\Valheim\valheim_Data\Managed",
     [string]$BepInExCoreDir = (Join-Path $env:APPDATA "Thunderstore Mod Manager\DataFolder\Valheim\profiles\Default\BepInEx\core"),
-    [string]$OutFile = (Join-Path (Split-Path -Parent $PSScriptRoot) "DeathrattleSfxFix\DeathrattleSfxFix.dll")
+    [string]$OutFile = (Join-Path (Split-Path -Parent $PSScriptRoot) "ForWhomTheBellTolls\ForWhomTheBellTolls.dll")
 )
 
 $ErrorActionPreference = "Stop"
@@ -11,7 +11,7 @@ if (-not (Test-Path -LiteralPath $cscPath)) {
     throw "C# compiler not found at '$cscPath'."
 }
 
-$sourceFile = Join-Path $PSScriptRoot "DeathrattleSfxFix.cs"
+$sourceFile = Join-Path $PSScriptRoot "ForWhomTheBellTolls.cs"
 if (-not (Test-Path -LiteralPath $sourceFile)) {
     throw "Source file not found at '$sourceFile'."
 }
@@ -69,7 +69,7 @@ $cscArgs = @(
     "/target:library",
     "/optimize+",
     "/out:$OutFile",
-    "/resource:$deathBellWav,DeathrattleSfxFix.death_bell.wav"
+    "/resource:$deathBellWav,ForWhomTheBellTolls.death_bell.wav"
 ) + $refArgs.ToArray() + @($sourceFile)
 
 & $cscPath @cscArgs
