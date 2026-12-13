@@ -1,10 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
-    <AssemblyName>DeathrattleSfxFix</AssemblyName>
-    <RootNamespace>DeathrattleSfxFix</RootNamespace>
+    <AssemblyName>ForWhomTheBellTolls</AssemblyName>
+    <RootNamespace>ForWhomTheBellTolls</RootNamespace>
     <LangVersion>latest</LangVersion>
-    <OutputPath>$(MSBuildThisFileDirectory)../DeathrattleSfxFix/</OutputPath>
+    <OutputPath>$(MSBuildThisFileDirectory)../ForWhomTheBellTolls/</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateDependencyFile>false</GenerateDependencyFile>
     <DebugType>none</DebugType>
@@ -20,7 +20,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="death_bell.wav" LogicalName="DeathrattleSfxFix.death_bell.wav" />
+    <EmbeddedResource Include="death_bell.wav" LogicalName="ForWhomTheBellTolls.death_bell.wav" />
   </ItemGroup>
 
   <ItemGroup>
